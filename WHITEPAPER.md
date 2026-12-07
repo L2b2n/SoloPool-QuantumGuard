@@ -19,6 +19,8 @@ Every statement in this paper is labelled as one of:
 
 SQG-256 is a profile of the stateless hash-based signature scheme SLH-DSA (FIPS 205, SHA-2 instantiation, security category 1) for UTXO blockchains with SHA-256 proof of work. It runs the FIPS 205 algorithms unmodified. What it adds is a Bitcoin-specific choice of parameters that bounds the number of signatures per key (2^20 for the standard set *L1*, 2^10 for the compact set *L1C*), a seed-based key derivation, and a domain-separation profile. With these choices, signatures shrink from 7,856 bytes (SLH-DSA-SHA2-128s) to 3,888 / 3,184 bytes, and verification becomes 3.5–5.5× cheaper, while the security argument of SLH-DSA carries over parameter by parameter [P][M]. Keys are 32 bytes. Because the scheme is stateless, a restored wallet backup cannot cause catastrophic key reuse; exceeding the signature budget degrades security gradually [P].
 
+The idea of lowering the SPHINCS+ signature bound for Bitcoin, and a detailed parameter analysis including further optimisations, was published by Kudinov and Nick [17, 18]. SQG-256 is **not a new scheme**: it is an independent, FIPS-205-compatible instantiation of that idea, with an implementation, a test suite and a Bitcoin Core integration.
+
 We provide a C++20 library with a stable C API, a command-line tool, a Python reference implementation, and a soft-fork patch for Bitcoin Core v32.1. The patch adds an `OP_CHECKSIGSQG` opcode (an OP_SUCCESSx byte) to tapscript and validates BIP-360-draft Pay-to-Merkle-Root outputs. It was tested on regtest. On a 2-vCPU cloud VM, verifying one SQG-256-L1C signature takes 0.035–0.057 ms, in the same range as ECDSA and Schnorr verification with libsecp256k1 [M]. The cost is size: a one-input, one-output SQG transaction is 909 vB, against 111 vB for a Schnorr key-path spend [M].
 
 ---
@@ -31,7 +33,7 @@ Hash-based signatures are the most conservative post-quantum option: their secur
 
 Design goals, in order: (1) no new cryptographic assumptions beyond FIPS 205; (2) fast verification, because every full node verifies every signature (denial-of-service surface); (3) small public keys and signatures; (4) safety under wallet-backup restoration; (5) no change to mining.
 
-**What SQG-256 does not attempt.** It does not invent a hash function or a new signature primitive. A Phase-1 study (`research/PHASE1_FEASIBILITY.md`) concluded that a fundamentally new hash-based construction beating the known size/speed trade-offs cannot be justified [A]. The contribution lies in parameter selection, profile, engineering and integration.
+**What SQG-256 does not attempt.** It does not invent a hash function or a new signature primitive, and it does not claim the idea of a reduced signature bound (credit: [17, 18]). A Phase-1 study (`research/PHASE1_FEASIBILITY.md`) concluded that a fundamentally new hash-based construction beating the known size/speed trade-offs cannot be justified [A]. The contribution lies in parameter selection, profile, engineering and integration.
 
 ## 2. Background and related work
 
@@ -41,10 +43,11 @@ Design goals, in order: (1) no new cryptographic assumptions beyond FIPS 205; (2
 | WOTS / WOTS+ (Hülsing 2013) | one-time | ~0.5–2 KB | reuse breaks security |
 | XMSS (RFC 8391), LMS (RFC 8554), SP 800-208 | stateful | ~2.5 KB | losing state (e.g. restoring a backup) can reuse one-time keys and enable forgery |
 | SPHINCS+ / SLH-DSA (FIPS 205) | stateless | 7,856 B (128s), 17,088 B (128f) | up to 2^64 signatures per key |
-| SHRINCS (Bitcoin community proposal) | hybrid | — | same observation that Bitcoin needs few signatures per key; not analysed in detail here [O] |
+| Kudinov & Nick, *Hash-based Signature Schemes for Bitcoin* [17, 18] | stateless (SPHINCS+ variants) | ≈ 4,036 B at 2^40, ≈ 3,440 B at 2^30, ≈ 3,128 B at 2^20 signatures, with optimisations (SPHINCS+C, TL-WOTS-TW, PORS+FP) | the direct predecessor of SQG-256's approach; smaller than SQG at equal budget (values as reported in [18]) |
+| SHRINCS (cited on bitcoindev [18]) | stateful | ≈ 324 B (as reported in [18]) | much smaller, but requires state management [O] |
 | ML-DSA (FIPS 204) | stateless | 2,420 B + 1,312 B public key | lattice assumption, not hash-based |
 
-Reducing the SPHINCS+ signature budget to shrink signatures has been discussed in the literature and community before [A]. SQG-256 does not claim that idea. Its contributions are a concrete, implemented and tested instantiation for Bitcoin, the profile around it, and the measured integration.
+**Relation to Kudinov & Nick [17, 18].** They proposed lowering the SPHINCS+ bound for Bitcoin and analysed parameter sets with additional optimisations. At 2^20 signatures their optimised variant is about 3,128 bytes, against 3,888 bytes for SQG-256-L1: theirs is roughly 20 % smaller. SQG-256 makes a different trade-off. It keeps the FIPS 205 algorithms **unmodified**, so that audited SLH-DSA implementations, hardware and the NIST test vectors apply directly, and only the parameters change. Adopting their optimisations is an open option [O]. SQG's contribution is engineering and evidence: a tested library, two Bitcoin profiles, a soft-fork patch for Bitcoin Core with regtest results, and measurements. The two-level design (L1 for reusable addresses, L1C for few signatures) also matches a suggestion by G. Maxwell in the same thread [18].
 
 ## 3. Mathematical foundations
 
@@ -177,6 +180,8 @@ Details are in `adapters/bitcoin-core/DESIGN.md`.
    `0x21 ‖ set_id ‖ pk ‖ OP_CHECKSIGSQG`. Once the soft fork is active, this output is quantum-resistant.
 2. **P2TR with a hidden SQG leaf**: usable today. It becomes quantum-safe only after a separate soft fork disables key-path spends.
 
+Whether PQ signatures should arrive as a new tapscript operation or as a new output type is being debated on the bitcoindev list [19]. The patch supports both placements: the SQG leaf inside P2TR (tapscript operation) and inside P2MR (output type without key path).
+
 **`OP_CHECKSIGSQG`** uses the OP_SUCCESSx byte `0xde` (provisional) and mirrors BIP-342 `OP_CHECKSIG`. It signs the BIP-342 signature message with `key_version = 0x01` under the SQG context `"bitcoin/tapscript"`. Scripts containing the opcode may carry initial stack elements up to 4,096 bytes. **Why an opcode and not a new key type:** raising the 520-byte element limit for ordinary scripts would be a hard fork. Scripts containing OP_SUCCESSx are unconditionally valid today, so assigning meaning to one is a soft fork [P].
 
 **Consensus changes (soft fork):** P2MR validation; `OP_CHECKSIGSQG`; the larger element limit in scripts using it. **Not changed:** SHA-256d proof of work, block header, nonce, difficulty, ASICs, Stratum V1/V2, `getblocktemplate`, `submitblock`. Paying a coinbase to an SQG address only requires pool software to parse the new address [P: regtest test].
@@ -223,7 +228,7 @@ The count of tweakable-hash calls in verification depends on the message. It was
 
 ## 10. Known limitations
 
-1. **Size.** 3.2–3.9 KB signatures; transactions about 8× larger than Schnorr. Inherent to hash-based signatures. Mitigations (a witness discount, aggregation) are consensus questions [O].
+1. **Size.** 3.2–3.9 KB signatures; transactions about 8× larger than Schnorr. Optimised SPHINCS+ variants [17] are about 20 % smaller at the same budget but modify the FIPS 205 algorithms. Inherent to hash-based signatures. Mitigations (a witness discount, aggregation) are consensus questions [O].
 2. **Signing speed.** 0.1–0.3 s on desktop CPUs; key generation 0.05–0.11 s. Likely too slow for many hardware wallets today [M][O].
 3. **Signature budget.** Wallets must count signatures per key. The library does not.
 4. **Category 1 only.** Strict 128-bit post-quantum security (L5) is not specified [O].
@@ -267,3 +272,6 @@ Every number in this paper can be regenerated: `research/*.py` (bounds), `ctest`
 14. G. Brassard, P. Høyer, A. Tapp. *Quantum Cryptanalysis of Hash and Claw-Free Functions.* LATIN 1998.
 15. BIP-340 (Schnorr), BIP-341 (Taproot), BIP-342 (Tapscript), BIP-350 (Bech32m), BIP-360 (draft, Pay-to-Merkle-Root).
 16. NIST ACVP-Server SLH-DSA test vectors, github.com/usnistgov/ACVP-Server.
+17. M. Kudinov, J. Nick. *Hash-based Signature Schemes for Bitcoin.* IACR ePrint 2025/2203. Scripts: github.com/BlockstreamResearch/SPHINCS-Parameters.
+18. M. Kudinov, J. Nick et al. *Hash-Based Signatures for Bitcoin's Post-Quantum Future.* Bitcoin Development Mailing List, thread started 8 Dec 2025 (replies by G. Maxwell, conduition, O. Osuntokun, J. Nick and others).
+19. A. Poinsot et al. *In defense of a PQ output type.* Bitcoin Development Mailing List, April 2026.

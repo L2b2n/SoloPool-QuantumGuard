@@ -22,7 +22,8 @@ Gemessene Leistungsdaten folgen erst in Phase 4.
 | Winternitz (WOTS+) | Einmal | ~0,5–2 KB | Nur 1 Signatur; Wiederverwendung = Totalverlust |
 | XMSS / LMS (SP 800-208) | **zustandsbehaftet** | ~2,5 KB | Zustandsverlust (Backup-Restore) ⇒ Schlüsselwiederverwendung ⇒ Fälschbarkeit |
 | SPHINCS+ / SLH-DSA (FIPS 205) | stateless | 7.856 B (128s) / 17.088 B (128f) | Ausgelegt auf 2⁶⁴ Signaturen – für Bitcoin überdimensioniert |
-| SHRINCS (Bitcoin-Community-Vorschlag) | hybrid | – | Gleiche Grundidee (Bitcoin braucht wenige Signaturen); dient als Referenz, Details in Phase 2 prüfen |
+| SHRINCS (auf bitcoindev zitiert) | zustandsbehaftet | ≈ 324 B (laut Thread) | Viel kleiner, aber Zustandsverwaltung nötig |
+| Kudinov & Nick, ePrint 2025/2203 | stateless (SPHINCS+-Varianten) | ≈ 3.128 B bei 2²⁰ (optimiert) | **Direkte Vorarbeit:** gleiche Grundidee (reduzierte Signaturanzahl), ca. 20 % kleiner als SQG-L1 durch Änderungen an den Algorithmen. *(Nachtrag nach Phase 7)* |
 | ML-DSA (FIPS 204) | stateless | 2.420 B | Gitterbasiert, nicht SHA-256-basiert; als Hybrid-/Vergleichsoption |
 
 **Folgerung:** Stateful-Verfahren widersprechen der Anforderung „sichere Wiederherstellung aus Wallet-Backups“. SQG-256 wird **stateless** konzipiert.

@@ -27,6 +27,8 @@ SQG-256 is **SLH-DSA (FIPS 205), SHA-2 instantiation, security category 1, with 
 | Usage budget and rotation rules | **new in SQG-256** |
 | Serialization envelope | **new in SQG-256** |
 
+Prior work: reduced signature bounds for Bitcoin were proposed by Kudinov and Nick (IACR ePrint 2025/2203), including smaller, optimised SPHINCS+ variants. SQG-256 keeps FIPS 205 unmodified (see WHITEPAPER §2).
+
 Rationale: implementations can reuse audited SLH-DSA code paths, and correctness of the shared code is checked against the NIST ACVP vectors (132/132 SLH-DSA-SHA2-128s/f keyGen/sigGen/sigVer cases pass with the reference code).
 
 ## 2. Parameter set SQG-256-L1

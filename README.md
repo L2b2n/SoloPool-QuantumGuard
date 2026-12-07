@@ -45,6 +45,9 @@ cmake -S . -B build -DSQG_BUILD_COMPARISON=ON && cmake --build build && benchmar
 ```
 C API: [`include/sqg/sqg.h`](include/sqg/sqg.h) (example: [`examples/sign_verify.c`](examples/sign_verify.c))
 
+## Credit and related work
+The core idea, lowering the SPHINCS+ signature bound for Bitcoin, comes from **Mikhail Kudinov and Jonas Nick** (Blockstream Research): *Hash-based Signature Schemes for Bitcoin*, IACR ePrint 2025/2203, and their bitcoindev thread of December 2025. Their optimised variants are about 20 % smaller than SQG-256 at the same signature budget. SQG-256 deliberately keeps the FIPS 205 algorithms unmodified, and contributes an independent implementation, two Bitcoin profiles, a Bitcoin Core regtest integration and measurements. The output type is BIP-360 (draft) by Hunter Beast, Ethan Heilman and Isabel Foxen Duke. See WHITEPAPER §2.
+
 ## Documents
 | Document | Content |
 |---|---|
