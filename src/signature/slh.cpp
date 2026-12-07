@@ -476,7 +476,7 @@ void fors_sign(const Ctx &c, const uint8_t *md, const uint8_t *sk_seed, const Ad
     const uint32_t n = p.n;
     uint32_t indices[64];
     base_2b(md, p.a, p.k, indices);
-    std::vector<uint8_t> nodes(size_t(1u << p.a) * n);
+    std::vector<uint8_t> nodes((size_t(1) << p.a) * n);
     for (uint32_t i = 0; i < p.k; ++i)
         fors_tree_sign(c, sk_seed, base, i, indices[i], threads, nodes, sig + size_t(i) * (p.a + 1) * n);
 }
