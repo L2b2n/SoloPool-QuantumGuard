@@ -14,6 +14,9 @@
 #include <vector>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX  // windows.h must not define min/max macros (breaks std::max)
+#endif
 #include <io.h>
 #include <windows.h>
 #include <psapi.h>

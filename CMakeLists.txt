@@ -21,6 +21,10 @@ if(SQG_ENABLE_SANITIZERS AND NOT MSVC)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
+if(WIN32)
+  add_compile_definitions(NOMINMAX)  # keep windows.h from defining min/max macros
+endif()
+
 if(MSVC)
   set(SQG_WARNINGS /W4 /permissive-)
 else()
