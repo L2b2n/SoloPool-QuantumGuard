@@ -1,0 +1,21 @@
+== Validation against FIPS 205 ==
+SLH-DSA-128s   sig=  7856 (expected   7856) OK  forgery-bound@2^64 sigs =  133.7 bit
+SLH-DSA-128f   sig= 17088 (expected  17088) OK  forgery-bound@2^64 sigs =  131.4 bit
+SLH-DSA-192s   sig= 16224 (expected  16224) OK  forgery-bound@2^64 sigs =  193.9 bit
+SLH-DSA-256s   sig= 29792 (expected  29792) OK  forgery-bound@2^64 sigs =  256.0 bit
+
+n=16 target=128 q_s=2^10: sig=  2992B pk=32B h=14 d=2 a=16 k=8 w=2^8 sec=128.3 hashes keygen=590,079 sign=2,753,016 verify=4,745 tx(1in/2out)=894 vB
+n=16 target=128 q_s=2^20: sig=  3680B pk=32B h=21 d=3 a=13 k=11 w=2^8 sec=128.5 hashes keygen=590,079 sign=2,040,564 verify=7,066 tx(1in/2out)=1066 vB
+n=16 target=128 q_s=2^30: sig=  4368B pk=32B h=32 d=4 a=15 k=9 w=2^6 sec=128.3 hashes keygen=393,727 sign=2,459,637 verify=3,207 tx(1in/2out)=1238 vB
+n=16 target=128 q_s=2^40: sig=  5008B pk=32B h=42 d=7 a=15 k=9 w=2^8 sec=128.3 hashes keygen=295,039 sign=2,950,002 verify=16,261 tx(1in/2out)=1398 vB
+n=16 target=128 q_s=2^64: sig=  7120B pk=32B h=63 d=9 a=14 k=11 w=2^6 sec=129.0 hashes keygen=196,863 sign=2,312,430 verify=7,044 tx(1in/2out)=1926 vB
+n=24 target=192 q_s=2^10: sig=  6936B pk=48B h=12 d=2 a=15 k=14 w=2^8 sec=193.2 hashes keygen=426,111 sign=2,228,466 verify=6,871 tx(1in/2out)=1884 vB
+n=24 target=192 q_s=2^20: sig=  8328B pk=48B h=21 d=3 a=12 k=19 w=2^8 sec=192.9 hashes keygen=852,223 sign=2,790,124 verify=10,219 tx(1in/2out)=2232 vB
+n=24 target=192 q_s=2^30: sig=  9768B pk=48B h=32 d=4 a=13 k=17 w=2^6 sec=197.2 hashes keygen=557,567 sign=2,648,045 verify=4,561 tx(1in/2out)=2592 vB
+n=24 target=192 q_s=2^40: sig= 11640B pk=48B h=42 d=6 a=13 k=17 w=2^6 sec=197.2 hashes keygen=278,783 sign=2,090,475 verify=6,715 tx(1in/2out)=3060 vB
+n=24 target=192 q_s=2^64: sig= 15264B pk=48B h=63 d=9 a=13 k=19 w=2^6 sec=196.1 hashes keygen=278,783 sign=2,975,974 verify=9,980 tx(1in/2out)=3966 vB
+n=32 target=256 q_s=2^10: sig= 12320B pk=64B h=12 d=2 a=15 k=19 w=2^8 sec=256.2 hashes keygen=557,183 sign=2,982,125 verify=8,991 tx(1in/2out)=3234 vB
+n=32 target=256 q_s=2^20: sig= 14976B pk=64B h=24 d=3 a=13 k=22 w=2^6 sec=260.7 hashes keygen=737,791 sign=2,754,025 verify=4,590 tx(1in/2out)=3898 vB
+n=32 target=256 q_s=2^30: sig= 17952B pk=64B h=35 d=5 a=14 k=20 w=2^6 sec=263.6 hashes keygen=368,895 sign=2,827,497 verify=7,430 tx(1in/2out)=4642 vB
+n=32 target=256 q_s=2^40: sig= 20320B pk=64B h=42 d=6 a=13 k=23 w=2^6 sec=259.4 hashes keygen=368,895 sign=2,778,597 verify=8,878 tx(1in/2out)=5234 vB
+n=32 target=256 q_s=2^64: sig= 28288B pk=64B h=66 d=11 a=13 k=23 w=2^6 sec=259.4 hashes keygen=184,447 sign=2,594,144 verify=15,994 tx(1in/2out)=7226 vB

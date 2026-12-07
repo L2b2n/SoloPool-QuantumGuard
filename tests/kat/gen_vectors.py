@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Generate and self-check SQG-256 test vectors (test-vectors/<set>_v1.json).
+Usage: gen_vectors.py [--check] [--set SQG-256-L1|SQG-256-L1C]   (default: all SQG sets)"""
+import json, os, sys, random, hashlib
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "specifications", "reference"))
+import sqg_ref as r
+
+P = None
+OUT = None
+
+
+def select(p):
+    global P, OUT
+    P = p
+    OUT = os.path.join(HERE, "..", "..", "test-vectors", p.name.lower().replace("-", "").replace("sqg256", "sqg256_") + "_v1.json")
+
+
+def det(label: str, n: int) -> bytes:
+    """Deterministic test bytes (not secret, reproducible)."""
+    return hashlib.shake_256(b"SQG-256 test vector/" + label.encode()).digest(n)
+
+
+CASES = [
+    ("empty message, empty ctx", b"", b""),
+    ("bitcoin sighash regtest", det("sighash1", 32), b"bitcoin/regtest/tx"),
+    ("long message", det("long", 1000), b"example/app"),
+    ("max app ctx", det("m4", 32), b"x" * (255 - 5)),
+]
+
+
+def build():
+    vectors = []
+    for i, (desc, msg, app_ctx) in enumerate(CASES):
+        seed = det(f"seed{i}", 32)
+        addrnd = det(f"addrnd{i}", P.n)
+        sk, pk = r.sqg_derive_keypair(P, seed)
+        sig = r.sqg_sign(P, sk, msg, app_ctx, addrnd)
+        assert r.sqg_verify(P, pk, msg, app_ctx, sig)
+        vectors.append(dict(tcId=i + 1, description=desc, seed=seed.hex(), sk=sk.hex(), pk=pk.hex(),
+                            message=msg.hex(), appContext=app_ctx.hex(), addrnd=addrnd.hex(),
+                            signature=sig.hex(), sigSha256=hashlib.sha256(sig).hexdigest(), valid=True))
+    return vectors
+
+
+def negatives(v):
+    """Derive invalid cases from vector 2 (bitcoin sighash)."""
+    pk, msg, ctx, sig = (bytes.fromhex(v[k]) for k in ("pk", "message", "appContext", "signature"))
+    n = P.n
+    fors_end = n + P.k * (P.a + 1) * n
+    def flip(b, pos):
+        b = bytearray(b); b[pos] ^= 0x01; return bytes(b)
+    cases = [
+        ("flip bit in R", pk, msg, ctx, flip(sig, 0)),
+        ("flip bit in FORS secret", pk, msg, ctx, flip(sig, n)),
+        ("flip bit in FORS auth path", pk, msg, ctx, flip(sig, n + 2 * n)),
+        ("flip bit in hypertree WOTS", pk, msg, ctx, flip(sig, fors_end + 5)),
+        ("flip bit in last auth node", pk, msg, ctx, flip(sig, len(sig) - 1)),
+        ("signature truncated by 1", pk, msg, ctx, sig[:-1]),
+        ("signature extended by 1", pk, msg, ctx, sig + b"\x00"),
+        ("empty signature", pk, msg, ctx, b""),
+        ("wrong message", pk, flip(msg, 0), ctx, sig),
+        ("wrong context (mainnet vs regtest)", pk, msg, b"bitcoin/main/tx", sig),
+        ("empty context", pk, msg, b"", sig),
+        ("flip bit in PK.seed", flip(pk, 0), msg, ctx, sig),
+        ("flip bit in PK.root", flip(pk, n), msg, ctx, sig),
+        ("public key truncated", pk[:-1], msg, ctx, sig),
+        ("app context too long", pk, msg, b"x" * 251, sig),
+    ]
+    return [dict(description=d, pk=p.hex(), message=m.hex(), appContext=c.hex(), signature=s.hex(), valid=False)
+            for d, p, m, c, s in cases]
+
+
+def check(data):
+    bad = 0
+    for v in data["vectors"]:
+        sk, pk = r.sqg_derive_keypair(P, bytes.fromhex(v["seed"]))
+        sig = r.sqg_sign(P, sk, bytes.fromhex(v["message"]), bytes.fromhex(v["appContext"]), bytes.fromhex(v["addrnd"]))
+        good = sk.hex() == v["sk"] and pk.hex() == v["pk"] and sig.hex() == v["signature"] and \
+            r.sqg_verify(P, pk, bytes.fromhex(v["message"]), bytes.fromhex(v["appContext"]), sig)
+        bad += not good
+    for v in data["negative"]:
+        res = r.sqg_verify(P, *(bytes.fromhex(v[k]) for k in ("pk", "message", "appContext")), bytes.fromhex(v["signature"]))
+        if res != v["valid"]:
+            print("NEGATIVE FAIL:", v["description"]); bad += 1
+    print(f"positive={len(data['vectors'])} negative={len(data['negative'])} failures={bad}")
+    return bad == 0
+
+
+def random_bitflips(v, trials):
+    """Property test: every single-bit flip anywhere in the signature must be rejected."""
+    pk, msg, ctx, sig = (bytes.fromhex(v[k]) for k in ("pk", "message", "appContext", "signature"))
+    rng = random.Random(1234)
+    accepted = 0
+    for _ in range(trials):
+        pos = rng.randrange(len(sig) * 8)
+        b = bytearray(sig); b[pos // 8] ^= 1 << (pos % 8)
+        accepted += r.sqg_verify(P, pk, msg, ctx, bytes(b))
+    print(f"random single-bit flips: {trials} trials, accepted={accepted}")
+    return accepted == 0
+
+
+def run_one(p, check_only):
+    select(p)
+    print(f"== {p.name} -> {os.path.basename(OUT)}")
+    if check_only:
+        return check(json.load(open(OUT)))
+    vec = build()
+    data = dict(algorithm="SQG-256", version=r.SQG_VERSION, parameterSet=P.name, setId=P.set_id,
+                params=dict(n=P.n, h=P.h, d=P.d, hp=P.hp, a=P.a, k=P.k, lg_w=P.lg_w, m=P.m,
+                            pkBytes=P.pk_bytes, skBytes=P.sk_bytes, sigBytes=P.sig_bytes),
+                note="EXPERIMENTAL. Generated by specifications/reference/sqg_ref.py. Not reviewed.",
+                vectors=vec, negative=negatives(vec[1]))
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    json.dump(data, open(OUT, "w"), indent=1)
+    return check(data) and random_bitflips(vec[1], 2000)
+
+
+if __name__ == "__main__":
+    sets = list(r.SQG_SETS.values())
+    if "--set" in sys.argv:
+        sets = [r.PARAMS[sys.argv[sys.argv.index("--set") + 1]]]
+    ok = all([run_one(p, "--check" in sys.argv) for p in sets])
+    sys.exit(0 if ok else 1)

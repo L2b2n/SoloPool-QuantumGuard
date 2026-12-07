@@ -1,0 +1,46 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSQG_ENABLE_SANITIZERS=ON
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: CC=clang CXX=clang++ cmake -S . -B fz -DSQG_BUILD_FUZZERS=ON -DSQG_ENABLE_SANITIZERS=ON -DSQG_BUILD_TESTS=OFF -DSQG_BUILD_CLI=OFF
+      - run: cmake --build fz --parallel
+      - run: ./fz/fuzz_verify -max_total_time=120 -max_len=8000
+      - run: ./fz/fuzz_mutate -max_total_time=300 -max_len=256
+
+  reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -c "import sys; sys.path.insert(0,'research'); import paramcalc as p; assert p.validate()"
+      - run: python3 tests/kat/gen_vectors.py --check
+
+  bitcoin-adapter-vectors:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y libsecp256k1-dev
+      - run: python3 adapters/bitcoin-core/python/test_bip_vectors.py

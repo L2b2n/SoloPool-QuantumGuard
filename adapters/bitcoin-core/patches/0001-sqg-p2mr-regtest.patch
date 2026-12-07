@@ -1,0 +1,497 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 15b60ef..9010cb3 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -86,6 +86,16 @@ target_link_libraries(bitcoin_consensus
+     secp256k1
+ )
+ 
++# EXPERIMENTAL: SoloPool QuantumGuard (SQG-256) signature library for OP_CHECKSIGSQG.
++set(SQG_SOURCE_DIR "" CACHE PATH "Path to the SoloPool-QuantumGuard source tree")
++if(NOT SQG_SOURCE_DIR)
++  message(FATAL_ERROR "This experimental build requires -DSQG_SOURCE_DIR=<path to SoloPool-QuantumGuard>")
++endif()
++set(SQG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
++set(SQG_BUILD_CLI OFF CACHE BOOL "" FORCE)
++add_subdirectory(${SQG_SOURCE_DIR} ${CMAKE_BINARY_DIR}/sqg EXCLUDE_FROM_ALL)
++target_link_libraries(bitcoin_consensus PUBLIC sqg)
++
+ if(WITH_ZMQ)
+   add_subdirectory(zmq)
+ endif()
+diff --git a/src/consensus/params.h b/src/consensus/params.h
+index 99096e0..84a7541 100644
+--- a/src/consensus/params.h
++++ b/src/consensus/params.h
+@@ -32,8 +32,11 @@ enum BuriedDeployment : int16_t {
+     // SCRIPT_VERIFY_WITNESS is enforced from genesis, but the check for downloading
+     // missing witness data is not. BIP 147 also relies on hardcoded activation height.
+     DEPLOYMENT_SEGWIT,
++    // EXPERIMENTAL (SoloPool QuantumGuard): BIP-360 draft P2MR + OP_CHECKSIGSQG. Never active on
++    // mainnet/testnet/signet; active on regtest (see kernel/chainparams.cpp).
++    DEPLOYMENT_SQG,
+ };
+-constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_SEGWIT; }
++constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_SQG; }
+ 
+ enum DeploymentPos : uint16_t {
+     DEPLOYMENT_TESTDUMMY,
+@@ -108,6 +111,8 @@ struct Params {
+      * Note that segwit v0 script rules are enforced on all blocks except the
+      * BIP 16 exception blocks. */
+     int SegwitHeight;
++    /** EXPERIMENTAL SQG-256/P2MR activation height. Default: never. */
++    int SQGHeight{std::numeric_limits<int>::max()};
+     /** Don't warn about unknown BIP 9 activations below this height.
+      * This prevents us from warning about the CSV, segwit and taproot activations. */
+     int MinBIP9WarningHeight;
+@@ -153,6 +158,8 @@ struct Params {
+             return CSVHeight;
+         case DEPLOYMENT_SEGWIT:
+             return SegwitHeight;
++        case DEPLOYMENT_SQG:
++            return SQGHeight;
+         } // no default case, so the compiler can warn about missing cases
+         return std::numeric_limits<int>::max();
+     }
+diff --git a/src/deploymentinfo.cpp b/src/deploymentinfo.cpp
+index 551982b..a879403 100644
+--- a/src/deploymentinfo.cpp
++++ b/src/deploymentinfo.cpp
+@@ -29,6 +29,8 @@ std::string DeploymentName(Consensus::BuriedDeployment dep)
+         return "csv";
+     case Consensus::DEPLOYMENT_SEGWIT:
+         return "segwit";
++    case Consensus::DEPLOYMENT_SQG:
++        return "sqg";
+     } // no default case, so the compiler can warn about missing cases
+     return "";
+ }
+@@ -45,6 +47,8 @@ std::optional<Consensus::BuriedDeployment> GetBuriedDeployment(const std::string
+         return Consensus::BuriedDeployment::DEPLOYMENT_CLTV;
+     } else if (name == "csv") {
+         return Consensus::BuriedDeployment::DEPLOYMENT_CSV;
++    } else if (name == "sqg") {
++        return Consensus::BuriedDeployment::DEPLOYMENT_SQG;
+     }
+     return std::nullopt;
+ }
+diff --git a/src/kernel/chainparams.cpp b/src/kernel/chainparams.cpp
+index a071833..0a55081 100644
+--- a/src/kernel/chainparams.cpp
++++ b/src/kernel/chainparams.cpp
+@@ -80,6 +80,9 @@ void CChainParams::ApplyDeploymentOptions(const DeploymentOptions& opts)
+         case Consensus::BuriedDeployment::DEPLOYMENT_SEGWIT:
+             consensus.SegwitHeight = int{height};
+             break;
++        case Consensus::BuriedDeployment::DEPLOYMENT_SQG:
++            consensus.SQGHeight = int{height};
++            break;
+         case Consensus::BuriedDeployment::DEPLOYMENT_HEIGHTINCB:
+             consensus.BIP34Height = int{height};
+             break;
+@@ -599,6 +602,9 @@ public:
+         consensus.BIP66Height = 1;  // Always active unless overridden
+         consensus.CSVHeight = 1;    // Always active unless overridden
+         consensus.SegwitHeight = 0; // Always active unless overridden
++        // EXPERIMENTAL SoloPool QuantumGuard: off by default even on regtest (keeps existing tests and
++        // OP_SUCCESS semantics unchanged). Enable with -testactivationheight=sqg@N (regtest only).
++        consensus.SQGHeight = std::numeric_limits<int>::max();
+         consensus.MinBIP9WarningHeight = 0;
+         consensus.powLimit = uint256{"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
+         consensus.nPowTargetTimespan = 24 * 60 * 60; // one day
+diff --git a/src/policy/policy.cpp b/src/policy/policy.cpp
+index 83ceb63..b736154 100644
+--- a/src/policy/policy.cpp
++++ b/src/policy/policy.cpp
+@@ -231,6 +231,11 @@ TxValidationState ValidateInputsStandardness(const CTransaction& tx, const CCoin
+         if (whichType == TxoutType::NONSTANDARD) {
+             state.Invalid(TxValidationResult::TX_INPUTS_NOT_STANDARD, "bad-txns-nonstandard-inputs", strprintf("input %u script unknown", i));
+             return state;
++        } else if (whichType == TxoutType::WITNESS_UNKNOWN && prev.scriptPubKey.size() == 34 &&
++                   prev.scriptPubKey[0] == OP_2 && prev.scriptPubKey[1] == 32) {
++            // EXPERIMENTAL (SoloPool QuantumGuard): let BIP-360-draft P2MR (witness v2, 32 bytes)
++            // inputs through this early check. Script validation still decides: without the active
++            // `sqg` deployment, SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM rejects them.
+         } else if (whichType == TxoutType::WITNESS_UNKNOWN) {
+             // WITNESS_UNKNOWN failures are typically also caught with a policy
+             // flag in the script interpreter, but it can be helpful to catch
+diff --git a/src/rpc/blockchain.cpp b/src/rpc/blockchain.cpp
+index f7da891..469c640 100644
+--- a/src/rpc/blockchain.cpp
++++ b/src/rpc/blockchain.cpp
+@@ -1537,6 +1537,7 @@ UniValue DeploymentInfo(const CBlockIndex* blockindex, const ChainstateManager&
+     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_CLTV);
+     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_CSV);
+     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_SEGWIT);
++    SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_SQG);
+     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_TESTDUMMY);
+     return softforks;
+ }
+diff --git a/src/script/interpreter.cpp b/src/script/interpreter.cpp
+index 98b16ec..6b9b6a3 100644
+--- a/src/script/interpreter.cpp
++++ b/src/script/interpreter.cpp
+@@ -5,6 +5,8 @@
+ 
+ #include <script/interpreter.h>
+ 
++#include <sqg/sqg.h> // EXPERIMENTAL SoloPool QuantumGuard (SQG-256)
++
+ #include <crypto/ripemd160.h>
+ #include <crypto/sha1.h>
+ #include <crypto/sha256.h>
+@@ -394,6 +396,37 @@ static bool EvalChecksigTapscript(const valtype& sig, const valtype& pubkey, Scr
+     return true;
+ }
+ 
++/** EXPERIMENTAL (SoloPool QuantumGuard): OP_CHECKSIGSQG in tapscript, (sig pubkey -- bool).
++ *
++ * Mirrors the BIP 342 OP_CHECKSIG rules: an empty signature pushes false; a non-empty
++ * invalid signature fails the script; unknown SQG key types are upgradable (succeed).
++ * pubkey = 1-byte SQG parameter-set id || 32-byte SQG public key.
++ */
++static bool EvalChecksigSQG(std::vector<std::vector<unsigned char>>& stack, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, ScriptError* serror)
++{
++    if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
++    const valtype& sig = stack[stack.size() - 2];
++    const valtype& pubkey = stack[stack.size() - 1];
++    const bool success = !sig.empty();
++    if (success) {
++        // Same validation weight as a Schnorr check: measured SQG verification time is in the
++        // same range, and each SQG signature adds >3000 bytes of witness (= budget).
++        assert(execdata.m_validation_weight_left_init);
++        execdata.m_validation_weight_left -= VALIDATION_WEIGHT_PER_SIGOP_PASSED;
++        if (execdata.m_validation_weight_left < 0) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
++    }
++    if (pubkey.empty()) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY);
++    if (pubkey.size() == SQG_PUBKEY_SIZE && sqg_signature_size(static_cast<sqg_paramset>(pubkey[0])) != 0) {
++        if (success && !checker.CheckSQGSignature(sig, pubkey, execdata, serror)) return false; // serror is set
++    } else if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE) {
++        return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
++    }
++    stack.pop_back();
++    stack.pop_back();
++    stack.push_back(success ? valtype{1} : valtype{});
++    return true;
++}
++
+ /** Helper for OP_CHECKSIG, OP_CHECKSIGVERIFY, and (in Tapscript) OP_CHECKSIGADD.
+  *
+  * A return value of false means the script fails entirely. When true is returned, the
+@@ -1225,6 +1258,12 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 break;
+ 
+                 default:
++                    // EXPERIMENTAL: OP_CHECKSIGSQG. Only reachable with SCRIPT_VERIFY_SQG in tapscript; otherwise
++                    // the byte is an OP_SUCCESSx and ExecuteWitnessScript succeeded before execution.
++                    if (opcode == static_cast<opcodetype>(OP_CHECKSIGSQG_BYTE) && sigversion == SigVersion::TAPSCRIPT && (flags & SCRIPT_VERIFY_SQG)) {
++                        if (!EvalChecksigSQG(stack, execdata, flags, checker, serror)) return false;
++                        break;
++                    }
+                     return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+             }
+ 
+@@ -1426,7 +1465,8 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
+     for (size_t inpos = 0; inpos < txTo.vin.size() && !(uses_bip143_segwit && uses_bip341_taproot); ++inpos) {
+         if (!txTo.vin[inpos].scriptWitness.IsNull()) {
+             if (m_spent_outputs_ready && m_spent_outputs[inpos].scriptPubKey.size() == 2 + WITNESS_V1_TAPROOT_SIZE &&
+-                m_spent_outputs[inpos].scriptPubKey[0] == OP_1) {
++                (m_spent_outputs[inpos].scriptPubKey[0] == OP_1 || m_spent_outputs[inpos].scriptPubKey[0] == OP_2)) {
++                // (EXPERIMENTAL: OP_2 = BIP-360 draft P2MR, which uses the BIP 341/342 signature message.)
+                 // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
+                 // spend. This only works if spent_outputs was provided as well, but if it wasn't, actual validation
+                 // will fail anyway. Note that this branch may trigger for scriptPubKeys that aren't actually segwit
+@@ -1490,7 +1530,7 @@ static bool HandleMissingData(MissingDataBehavior mdb)
+ }
+ 
+ template<typename T>
+-bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb)
++bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb, uint8_t key_version_in)
+ {
+     uint8_t ext_flag, key_version;
+     switch (sigversion) {
+@@ -1504,7 +1544,8 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
+         // 32-byte public keys in the tapscript signature opcode execution.
+         // An upgradable public key version (with a size not 32-byte) may
+         // request a different key_version with a new sigversion.
+-        key_version = 0;
++        // EXPERIMENTAL: OP_CHECKSIGSQG requests SQG_TAPSCRIPT_KEY_VERSION (0x01).
++        key_version = key_version_in;
+         break;
+     default:
+         assert(false);
+@@ -1751,6 +1792,35 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
+     return true;
+ }
+ 
++template <class T>
++bool GenericTransactionSignatureChecker<T>::CheckSQGSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror) const
++{
++    // EXPERIMENTAL (SoloPool QuantumGuard). The caller guarantees a known 33-byte SQG key.
++    assert(pubkey.size() == SQG_PUBKEY_SIZE);
++    const sqg_paramset ps = static_cast<sqg_paramset>(pubkey[0]);
++    const size_t sig_size = sqg_signature_size(ps);
++    assert(sig_size != 0);
++    if (sig.size() != sig_size && sig.size() != sig_size + 1) return set_error(serror, SCRIPT_ERR_SQG_SIG_SIZE);
++    uint8_t hashtype = SIGHASH_DEFAULT;
++    if (sig.size() == sig_size + 1) {
++        hashtype = SpanPopBack(sig);
++        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SQG_SIG_HASHTYPE);
++    }
++    uint256 sighash;
++    if (!this->txdata) return HandleMissingData(m_mdb);
++    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, SigVersion::TAPSCRIPT, *this->txdata, m_mdb, SQG_TAPSCRIPT_KEY_VERSION)) {
++        return set_error(serror, SCRIPT_ERR_SQG_SIG_HASHTYPE);
++    }
++    // SQG application context for Bitcoin consensus (spec section 6). Forks of Bitcoin MUST use their own.
++    static constexpr char SQG_BITCOIN_CONTEXT[] = "bitcoin/tapscript";
++    if (sqg_verify(ps, pubkey.data() + 1, pubkey.size() - 1, sighash.data(), sighash.size(),
++                   reinterpret_cast<const uint8_t*>(SQG_BITCOIN_CONTEXT), sizeof(SQG_BITCOIN_CONTEXT) - 1,
++                   sig.data(), sig.size()) != SQG_OK) {
++        return set_error(serror, SCRIPT_ERR_SQG_SIG);
++    }
++    return true;
++}
++
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
+ {
+@@ -1842,6 +1912,7 @@ template class GenericTransactionSignatureChecker<CMutableTransaction>;
+ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, const CScript& exec_script, script_verify_flags flags, SigVersion sigversion, const BaseSignatureChecker& checker, ScriptExecutionData& execdata, ScriptError* serror)
+ {
+     std::vector<valtype> stack{stack_span.begin(), stack_span.end()};
++    size_t max_element_size = MAX_SCRIPT_ELEMENT_SIZE;
+ 
+     if (sigversion == SigVersion::TAPSCRIPT) {
+         // OP_SUCCESSx processing overrides everything, including stack element size limits
+@@ -1854,6 +1925,13 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+             }
+             // New opcodes will be listed here. May use a different sigversion to modify existing opcodes.
+             if (IsOpSuccess(opcode)) {
++                if (opcode == static_cast<opcodetype>(OP_CHECKSIGSQG_BYTE) && (flags & SCRIPT_VERIFY_SQG)) {
++                    // EXPERIMENTAL: this OP_SUCCESSx is redefined as OP_CHECKSIGSQG. Scripts that use it may
++                    // carry larger initial stack elements (SQG signatures are 3184/3888 bytes). Because such
++                    // scripts were unconditionally valid before (OP_SUCCESS), this is a soft-fork change.
++                    max_element_size = SQG_MAX_STACK_ELEMENT_SIZE;
++                    continue;
++                }
+                 if (flags & SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS) {
+                     return set_error(serror, SCRIPT_ERR_DISCOURAGE_OP_SUCCESS);
+                 }
+@@ -1867,7 +1945,7 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+ 
+     // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack
+     for (const valtype& elem : stack) {
+-        if (elem.size() > MAX_SCRIPT_ELEMENT_SIZE) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
++        if (elem.size() > max_element_size) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+     }
+ 
+     // Run the script interpreter.
+@@ -1997,6 +2075,47 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion,
+             }
+             return set_success(serror);
+         }
++    } else if (witversion == 2 && program.size() == WITNESS_V2_P2MR_SIZE && !is_p2sh && (flags & SCRIPT_VERIFY_P2MR)) {
++        // EXPERIMENTAL: BIP-360 (draft) Pay-to-Merkle-Root. Taproot script path without key path.
++        if (stack.size() >= 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++            const valtype& annex = SpanPopBack(stack);
++            execdata.m_annex_hash = (HashWriter{} << annex).GetSHA256();
++            execdata.m_annex_present = true;
++        } else {
++            execdata.m_annex_present = false;
++        }
++        execdata.m_annex_init = true;
++        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
++        const valtype& control = SpanPopBack(stack);
++        const valtype& script = SpanPopBack(stack);
++        if (control.size() < P2MR_CONTROL_BASE_SIZE ||
++            control.size() > P2MR_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * P2MR_CONTROL_MAX_NODE_COUNT ||
++            ((control.size() - P2MR_CONTROL_BASE_SIZE) % TAPROOT_CONTROL_NODE_SIZE) != 0) {
++            return set_error(serror, SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE);
++        }
++        if ((control[0] & 1) != 1) return set_error(serror, SCRIPT_ERR_P2MR_CONTROL_PARITY);
++        execdata.m_tapleaf_hash = ComputeTapleafHash(control[0] & TAPROOT_LEAF_MASK, script);
++        uint256 k = execdata.m_tapleaf_hash;
++        for (size_t i = P2MR_CONTROL_BASE_SIZE; i < control.size(); i += TAPROOT_CONTROL_NODE_SIZE) {
++            k = ComputeTapbranchHash(k, std::span{control}.subspan(i, TAPROOT_CONTROL_NODE_SIZE));
++        }
++        if (memcmp(k.begin(), program.data(), WITNESS_V2_P2MR_SIZE) != 0) {
++            return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++        }
++        execdata.m_tapleaf_hash_init = true;
++        // BIP-360: a leaf at depth 0 succeeds without executing its script (anyone-can-spend).
++        // Wallets MUST NOT create single-leaf P2MR trees for funds they want to protect.
++        if (control.size() == P2MR_CONTROL_BASE_SIZE) return set_success(serror);
++        if ((control[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
++            exec_script = CScript(script.begin(), script.end());
++            execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
++            execdata.m_validation_weight_left_init = true;
++            return ExecuteWitnessScript(stack, exec_script, flags, SigVersion::TAPSCRIPT, checker, execdata, serror);
++        }
++        if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
++            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
++        }
++        return set_success(serror);
+     } else if (!is_p2sh && CScript::IsPayToAnchor(witversion, program)) {
+         return true;
+     } else {
+@@ -2198,6 +2317,8 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
+         FLAG_NAME(CONST_SCRIPTCODE),
+         FLAG_NAME(TAPROOT),
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
++        FLAG_NAME(P2MR),
++        FLAG_NAME(SQG),
+         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),
+     };
+diff --git a/src/script/interpreter.h b/src/script/interpreter.h
+index 47d9bfb..465d37d 100644
+--- a/src/script/interpreter.h
++++ b/src/script/interpreter.h
+@@ -146,6 +146,14 @@ enum class script_verify_flag_name : uint8_t {
+     // Making unknown public key versions (in BIP 342 scripts) non-standard
+     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
+ 
++    // EXPERIMENTAL (SoloPool QuantumGuard, regtest only): BIP-360 draft P2MR validation
++    // for 32-byte witness v2 programs (script-path only Taproot, no key path).
++    SCRIPT_VERIFY_P2MR,
++
++    // EXPERIMENTAL (SoloPool QuantumGuard, regtest only): OP_CHECKSIGSQG (an OP_SUCCESSx
++    // byte) verifies SQG-256 hash-based signatures in tapscript.
++    SCRIPT_VERIFY_SQG,
++
+     // Constants to point to the highest flag in use. Add new flags above this line.
+     //
+     SCRIPT_VERIFY_END_MARKER
+@@ -161,6 +169,19 @@ inline constexpr script_verify_flags::value_type MAX_SCRIPT_VERIFY_FLAGS = ((scr
+ 
+ bool CheckSignatureEncoding(const std::vector<unsigned char> &vchSig, script_verify_flags flags, ScriptError* serror);
+ 
++/** EXPERIMENTAL SQG-256 / P2MR constants (SoloPool QuantumGuard). */
++//! OP_SUCCESSx byte redefined as OP_CHECKSIGSQG when SCRIPT_VERIFY_SQG is set (provisional value).
++static constexpr unsigned char OP_CHECKSIGSQG_BYTE = 0xde;
++//! Initial-stack element size limit for tapscripts containing OP_CHECKSIGSQG (instead of 520).
++static constexpr size_t SQG_MAX_STACK_ELEMENT_SIZE = 4096;
++//! BIP 342 key_version committed in the signature message of OP_CHECKSIGSQG.
++static constexpr uint8_t SQG_TAPSCRIPT_KEY_VERSION = 0x01;
++//! SQG public key in a leaf script: 1-byte SQG parameter-set id followed by the 32-byte public key.
++static constexpr size_t SQG_PUBKEY_SIZE = 33;
++static constexpr size_t WITNESS_V2_P2MR_SIZE = 32;
++static constexpr size_t P2MR_CONTROL_BASE_SIZE = 1;
++static constexpr size_t P2MR_CONTROL_MAX_NODE_COUNT = 128;
++
+ struct PrecomputedTransactionData
+ {
+     // BIP341 precomputed data.
+@@ -285,6 +306,11 @@ public:
+         return false;
+     }
+ 
++    virtual bool CheckSQGSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
++    {
++        return false;
++    }
++
+     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
+     {
+          return false;
+@@ -308,7 +334,7 @@ enum class MissingDataBehavior
+ };
+ 
+ template<typename T>
+-bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb);
++bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb, uint8_t key_version = 0);
+ 
+ template <class T>
+ class GenericTransactionSignatureChecker : public BaseSignatureChecker
+@@ -330,6 +356,7 @@ public:
+     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
+     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
+     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
++    bool CheckSQGSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+     bool CheckSequence(const CScriptNum& nSequence) const override;
+ };
+@@ -355,6 +382,10 @@ public:
+         return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
+     }
+ 
++    bool CheckSQGSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, ScriptExecutionData& execdata, ScriptError* serror) const override
++    {
++        return m_checker.CheckSQGSignature(sig, pubkey, execdata, serror);
++    }
+     bool CheckLockTime(const CScriptNum& nLockTime) const override
+     {
+         return m_checker.CheckLockTime(nLockTime);
+diff --git a/src/script/script_error.cpp b/src/script/script_error.cpp
+index 7fa1274..c6a7453 100644
+--- a/src/script/script_error.cpp
++++ b/src/script/script_error.cpp
+@@ -120,6 +120,16 @@ std::string ScriptErrorString(const ScriptError serror)
+         case SCRIPT_ERR_SCRIPTNUM:
+             return "Script number overflowed or is non-minimally encoded";
+         case SCRIPT_ERR_UNKNOWN_ERROR:
++        case SCRIPT_ERR_SQG_SIG_SIZE:
++            return "Invalid SQG-256 signature size";
++        case SCRIPT_ERR_SQG_SIG_HASHTYPE:
++            return "Invalid SQG-256 signature hash type";
++        case SCRIPT_ERR_SQG_SIG:
++            return "Invalid SQG-256 signature";
++        case SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE:
++            return "Invalid P2MR control block size";
++        case SCRIPT_ERR_P2MR_CONTROL_PARITY:
++            return "P2MR control block parity bit must be 1";
+         case SCRIPT_ERR_ERROR_COUNT:
+             break;
+     } // no default case, so the compiler can warn about missing cases
+diff --git a/src/script/script_error.h b/src/script/script_error.h
+index 60ab3e5..cbdd80a 100644
+--- a/src/script/script_error.h
++++ b/src/script/script_error.h
+@@ -84,6 +84,13 @@ typedef enum ScriptError_t
+     SCRIPT_ERR_OP_CODESEPARATOR,
+     SCRIPT_ERR_SIG_FINDANDDELETE,
+ 
++    /* EXPERIMENTAL SoloPool QuantumGuard: SQG-256 / P2MR */
++    SCRIPT_ERR_SQG_SIG_SIZE,
++    SCRIPT_ERR_SQG_SIG_HASHTYPE,
++    SCRIPT_ERR_SQG_SIG,
++    SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE,
++    SCRIPT_ERR_P2MR_CONTROL_PARITY,
++
+     SCRIPT_ERR_ERROR_COUNT
+ } ScriptError;
+ 
+diff --git a/src/validation.cpp b/src/validation.cpp
+index c85a3af..d815bfd 100644
+--- a/src/validation.cpp
++++ b/src/validation.cpp
+@@ -1133,7 +1133,13 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
+     const CTransaction& tx = *ws.m_ptx;
+     TxValidationState& state = ws.m_state;
+ 
+-    constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
++    script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
++    // EXPERIMENTAL (SoloPool QuantumGuard): once active for the next block, P2MR / OP_CHECKSIGSQG
++    // spends are validated by policy too (instead of being rejected as upgradable/OP_SUCCESS).
++    if (DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_SQG)) {
++        scriptVerifyFlags |= SCRIPT_VERIFY_P2MR;
++        scriptVerifyFlags |= SCRIPT_VERIFY_SQG;
++    }
+ 
+     // Check input scripts and signatures.
+     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
+@@ -2284,6 +2290,12 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
+         flags |= SCRIPT_VERIFY_NULLDUMMY;
+     }
+ 
++    // EXPERIMENTAL (SoloPool QuantumGuard): BIP-360 draft P2MR and OP_CHECKSIGSQG (regtest only)
++    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_SQG)) {
++        flags |= SCRIPT_VERIFY_P2MR;
++        flags |= SCRIPT_VERIFY_SQG;
++    }
++
+     return flags;
+ }
+ 

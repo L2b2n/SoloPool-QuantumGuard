@@ -1,0 +1,39 @@
+TestFramework (INFO): PRNG seed is: 6818145094653978280
+TestFramework (INFO): Initializing test directory /tmp/bitcoin_func_test_s1rkpfm3
+TestFramework (INFO): SQG P2MR address (L1C): bcrt1ztgaf5c76mwmauw2fzpg3fjfyv6xx3kj3x5qcj8nz9r4h0lgcfqrqwv0m2p
+TestFramework (INFO): P2TR with hidden SQG fallback (L1): bcrt1prsmskrt8dx0wngq0rnx7j4ye66rsgyeh3mxw5prkjfdcqclpdmwsrtxxsk
+TestFramework (INFO): 1. Coinbase pays directly to quantum-resistant addresses
+TestFramework (INFO): 2. Before activation: P2MR outputs are anyone-can-spend (not protected yet!)
+TestFramework (INFO): Mining to activation height 300
+TestFramework (INFO): 3a. Valid SQG-256-L1C spend from P2MR (mempool + block)
+TestFramework (INFO):    signing took 0.132s (ctypes, all cores)
+TestFramework (INFO): 3b. Invalid variants are rejected by mempool AND by block validation
+TestFramework (INFO):    rejected: modified signature (1 bit)                 mempool: mempool-script-verify-flag-failed (Invalid SQG-256 signature) | block: TestBlockValidity failed: block-script-verify-flag-failed (Invalid SQG-256 signature), input 0 of 5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586 (wtxid 6176537bb0c57615dd1c78b48bb75b52bdb2ecf750191b9cecf1b58449a5766f), spending ab48313586b55a6f57a979bf160cc172d3aba0f8e5da52b27530846b6499521a:0
+TestFramework (INFO):    rejected: truncated signature                        mempool: mempool-script-verify-flag-failed (Invalid SQG-256 signature size) | block: TestBlockValidity failed: block-script-verify-flag-failed (Invalid SQG-256 signature size), input 0 of 5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586 (wtxid 803a93194ded9ccf499773e9c4bf39e80b76ce692af73f7a1b28f74f64737e26), spending ab48313586b55a6f57a979bf160cc172d3aba0f8e5da52b27530846b6499521a:0
+TestFramework (INFO):    rejected: Schnorr-style sighash (key_version 0)      mempool: mempool-script-verify-flag-failed (Invalid SQG-256 signature) | block: TestBlockValidity failed: block-script-verify-flag-failed (Invalid SQG-256 signature), input 0 of 5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586 (wtxid 7893f9f0604191caac01dc48c3239cd15d3507c719c1a45f38891dfe19c3060a), spending ab48313586b55a6f57a979bf160cc172d3aba0f8e5da52b27530846b6499521a:0
+TestFramework (INFO):    rejected: other chain context (replay protection)    mempool: mempool-script-verify-flag-failed (Invalid SQG-256 signature) | block: TestBlockValidity failed: block-script-verify-flag-failed (Invalid SQG-256 signature), input 0 of 5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586 (wtxid 094f9887868b3a51e15fcf511ef91b48baf5d15f47de2670bf509949086e8e45), spending ab48313586b55a6f57a979bf160cc172d3aba0f8e5da52b27530846b6499521a:0
+TestFramework (INFO):    rejected: signature for another transaction          mempool: mempool-script-verify-flag-failed (Invalid SQG-256 signature) | block: TestBlockValidity failed: block-script-verify-flag-failed (Invalid SQG-256 signature), input 0 of 5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586 (wtxid cc601a1da166040d7ebbed73d2321f3ce1fcdf2213b136a6a421d007798785ba), spending ab48313586b55a6f57a979bf160cc172d3aba0f8e5da52b27530846b6499521a:0
+TestFramework (INFO):    rejected: OP_RETURN leaf                             mempool: mempool-script-verify-flag-failed (Push value size limit exceeded) | block: TestBlockValidity failed: block-script-verify-flag-failed (Push value size limit exceeded), input 0 of 5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586 (wtxid ae85c60c4c02ac14fb862e2d6d59ccc2f0a8da860f038b5185a63877ce3346ce), spending ab48313586b55a6f57a979bf160cc172d3aba0f8e5da52b27530846b6499521a:0
+TestFramework (INFO):    rejected: leaf not committed in the tree             mempool: mempool-script-verify-flag-failed (Witness program hash mismatch) | block: TestBlockValidity failed: block-script-verify-flag-failed (Witness program hash mismatch), input 0 of 5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586 (wtxid 48112dcda908dc33e640356c295b2abcd87ce1cd34c0f781ffc2beb5c6ec8ff9), spending ab48313586b55a6f57a979bf160cc172d3aba0f8e5da52b27530846b6499521a:0
+TestFramework (INFO):    rejected: control block parity bit 0                 mempool: mempool-script-verify-flag-failed (P2MR control block parity bit must be 1) | block: TestBlockValidity failed: block-script-verify-flag-failed (P2MR control block parity bit must be 1), input 0 of 5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586 (wtxid 718a5f41d093ddee5c3af24ccafb74b84bd615fb9f576f37af2270fba34c9c35), spending ab48313586b55a6f57a979bf160cc172d3aba0f8e5da52b27530846b6499521a:0
+TestFramework (INFO):    mempool result for valid spend: {'txid': '5576c793d1a101cc96e5b1709592d3512024b20e2adf6fcd021bed7e420eb586', 'wtxid': 'd5aeb69f47333565c9fdd6f74cc62b410d11c698258b786177dd1e6526906047', 'allowed': True, 'vsize_adjusted': 909, 'vsize': 909, 'vsize_bip141': 909, 'fees': {'base': Decimal('0.00020000'), 'effective-feerate': Decimal('0.00022002'), 'effective-includes': ['d5aeb69f47333565c9fdd6f74cc62b410d11c698258b786177dd1e6526906047']}}
+TestFramework (INFO):    P2MR/L1C spend confirmed: size=3354 B, vsize=909 vB, weight=3636
+TestFramework (INFO): 3c. Coinbase from submitblock is spendable with SQG as well
+TestFramework (INFO): 4. BIP-360 footgun: single-leaf P2MR is spendable WITHOUT a signature
+TestFramework (INFO):    confirmed: depth-0 P2MR spent with no signature -> sqg_btc always builds >= 2 leaves
+TestFramework (INFO): 5a. P2TR quantum fallback: spend through the hidden SQG-256-L1 leaf
+TestFramework (INFO):    mempool (standardness) for P2TR SQG leaf: False bad-witness-nonstandard
+TestFramework (INFO): 5b. Same address type, normal Schnorr key-path spend (today's cost)
+TestFramework (INFO): 6. Block with one transaction spending 20 SQG-256-L1C P2MR inputs
+TestFramework (INFO):    signed 20 inputs in 2.23s
+TestFramework (INFO):    node bench log: - Verify 0 txins: 0.01ms (0.000ms/txin) [0.01s (0.02ms/blk)]
+TestFramework (INFO):    node bench log: - Verify 20 txins: 0.56ms (0.028ms/txin) [0.01s (0.02ms/blk)]
+TestFramework (INFO):    node bench log: - Verify 20 txins: 0.64ms (0.032ms/txin) [0.02s (0.02ms/blk)]
+TestFramework (INFO): Measured transaction sizes (decoderawtransaction):
+TestFramework (INFO):    P2MR + SQG-256-L1C, 1 in / 1 out              size=  3354 B  vsize=   909 vB  weight=  3636
+TestFramework (INFO):    P2TR fallback + SQG-256-L1, 1 in / 1 out      size=  4058 B  vsize=  1085 vB  weight=  4340
+TestFramework (INFO):    P2TR key path (Schnorr), 1 in / 1 out         size=   162 B  vsize=   111 vB  weight=   444
+TestFramework (INFO):    P2MR + SQG-256-L1C, 20 in / 1 out             size= 66035 B  vsize= 17164 vB  weight= 68654
+TestFramework (INFO): Stopping nodes
+TestFramework (INFO): Cleaning up /tmp/bitcoin_func_test_s1rkpfm3 on exit
+TestFramework (INFO): Tests successful
